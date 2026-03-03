@@ -1,0 +1,121 @@
+# TP03 : VÉRIFICATION FACIALE PAR LBP
+# Nom : Lachheb Eya
+# Classe : SSIRF-F
+import cv2
+import numpy as np
+from skimage.feature import local_binary_pattern
+from scipy.spatial.distance import euclidean
+import matplotlib.pyplot as plt
+
+
+class SimpleFaceVerifier:
+    
+    def __init__(self):
+        self.cascade = cv2.CascadeClassifier(r"tp3\haarcascade_frontalface_default.xml")
+        self.ref_features = None
+        self.ref_img = None
+
+
+    def find_face(self, img):
+        gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+        faces = self.cascade.detectMultiScale(gray, 1.1, 5, minSize=(30,30))
+        
+        if len(faces) == 0:
+            return None
+            
+        
+        biggest = max(faces, key=lambda f: f[2]*f[3])
+        return biggest
+
+
+    def get_lbp(self, face_gray):
+        face = cv2.resize(face_gray, (128, 128))
+        lbp = local_binary_pattern(face, 8, 1, method='uniform')
+        
+        hist, _ = np.histogram(lbp.ravel(), bins=range(60), density=True)
+        return hist / (hist.sum() + 1e-7)
+
+
+    def set_reference(self, path):
+        img = cv2.imread(path)
+        if img is None:
+            print("Erreur : impossible de lire", path)
+            return False
+            
+        rect = self.find_face(img)
+        if rect is None:
+            print("Aucun visage détecté dans la référence")
+            return False
+            
+        x,y,w,h = rect
+        face_gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)[y:y+h, x:x+w]
+        
+        self.ref_features = self.get_lbp(face_gray)
+        self.ref_img = img.copy()
+        cv2.rectangle(self.ref_img, (x,y), (x+w,y+h), (0,255,0), 2)
+        return True
+
+
+    def verify(self, test_path, threshold=0.75):
+        if self.ref_features is None:
+            print("Aucune image de référence chargée !")
+            return None, None, None
+            
+        img = cv2.imread(test_path)
+        if img is None:
+            print("Erreur lecture image test")
+            return None, None, None
+            
+        rect = self.find_face(img)
+        if rect is None:
+            print("Pas de visage détecté dans l'image test")
+            return 0.0, "No Match", img
+            
+        x,y,w,h = rect
+        face_gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)[y:y+h, x:x+w]
+        
+        test_feat = self.get_lbp(face_gray)
+        dist = euclidean(self.ref_features, test_feat)
+        
+        similarity = 1 / (1 + dist)
+        decision = "Match" if similarity >= threshold else "No Match"
+        
+        color = (0,255,0) if decision == "Match" else (0,0,255)
+        cv2.rectangle(img, (x,y), (x+w,y+h), color, 2)
+        cv2.putText(img, f"{decision} {similarity:.3f}", (x, y-10),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+                    
+        return similarity, decision, img
+
+
+# ──MAIN───
+if __name__ == "__main__":
+
+    verifier = SimpleFaceVerifier()
+
+  
+    ref_path  = "tp3/image1.jpg"   
+    test_path = "tp3/image2.jpg"
+
+    if not verifier.set_reference(ref_path):
+        print("Arrêt : problème avec la référence")
+    else:
+        sim, dec, result_img = verifier.verify(test_path)
+        
+        if result_img is not None:
+            print(f"Similarité : {sim:.4f}")
+            print(f"Décision    : {dec}")
+            
+            # Affichage
+            fig, axs = plt.subplots(1, 2, figsize=(10, 5))
+            
+            axs[0].imshow(cv2.cvtColor(verifier.ref_img, cv2.COLOR_BGR2RGB))
+            axs[0].set_title("Référence")
+            axs[0].axis("off")
+            
+            axs[1].imshow(cv2.cvtColor(result_img, cv2.COLOR_BGR2RGB))
+            axs[1].set_title(f"Test : {dec}")
+            axs[1].axis("off")
+            
+            plt.suptitle(f"Similarité = {sim:.4f}")
+            plt.show()
